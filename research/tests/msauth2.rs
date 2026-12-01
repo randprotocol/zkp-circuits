@@ -5,7 +5,7 @@ use rand_zkvm::emulator::{execute, Syscall};
 use rand_zkvm::guests::compiled;
 use rand_zkvm::machine::Tier;
 use rand_zkvm::msauth::v2::{self, msauth2_inputs, Scheme, Slot, CONTEXT, M_MAX, MSAUTH2_TIER, SLOT_WORDS};
-use rand_zkvm::msauth::{auth_commit, msauth_inputs, nk, policy, signing_message, MS_LEAF};
+use rand_zkvm::msauth::{auth_commit, msauth_inputs, nk, policy, signing_message, AUTH, MS_LEAF, MS_LEAF2, MS_NODE, MS_POLICY, NK_MS};
 use rand_zkvm::notes::{hash, Word8};
 
 const BINDING: [u32; 8] = [11, 22, 33, 44, 55, 66, 77, 88];
@@ -82,12 +82,61 @@ fn leaves_carry_the_scheme_id_and_dilithium2_leaves_are_unchanged() {
     assert_eq!(v2::leaf(D2, &pk), rand_zkvm::msauth::leaf(&[7u8; 1312]));
     let mut m = vec![2u32];
     m.extend(std::iter::repeat_n(0x0707_0707, 328));
-    assert_eq!(v2::leaf(M44, &pk), hash(MS_LEAF, &m));
+    assert_eq!(v2::leaf(M44, &pk), hash(MS_LEAF2, &m));
     assert_ne!(v2::leaf(M44, &pk), v2::leaf(D2, &pk));
     let pk65 = vec![7u8; 1952];
     let mut m = vec![3u32];
     m.extend(std::iter::repeat_n(0x0707_0707, 488));
-    assert_eq!(v2::leaf(M65, &pk65), hash(MS_LEAF, &m));
+    assert_eq!(v2::leaf(M65, &pk65), hash(MS_LEAF2, &m));
+}
+
+#[test]
+fn the_tagged_leaf_domain_is_its_own() {
+    let tags = [AUTH, MS_LEAF, MS_NODE, MS_POLICY, NK_MS, MS_LEAF2];
+    let mut s = tags.to_vec();
+    s.sort();
+    s.dedup();
+    assert_eq!(s.len(), tags.len());
+    assert!(MS_LEAF2 >= 64 && MS_LEAF2 != 0xff);
+}
+
+/// The sponge state after absorbing the full 4-word blocks of `msg` (rate 4, overwrite, no
+/// padding: `hash::sponge_hash`'s absorption), before the last partial block.
+fn state_after_full_blocks(msg: &[u32]) -> [rand_zkvm::machine::Val; 8] {
+    use p3_field::PrimeCharacteristicRing;
+    let mut st = [rand_zkvm::machine::Val::ZERO; 8];
+    for c in msg.chunks_exact(4) {
+        for (k, w) in c.iter().enumerate() {
+            st[k] = rand_zkvm::machine::Val::from_u32(*w);
+        }
+        st = rand_zkvm::hash::permute_state(st);
+    }
+    st
+}
+
+/// Review fix (Task 5, round 1): a Dilithium2 key and an ML-DSA-44 key are both 328 words, and
+/// the sponge neither pads nor binds the length. Under one domain word, the tagged preimage
+/// `[MS_LEAF, 2, q0..q327]` is the untagged `[MS_LEAF, pk0..pk327]` with `pk = [2, q0..q326]`
+/// plus one word: the 82 full blocks are equal, so the two leaves collide as soon as `q327`
+/// equals the state's lane 1 — no permutation collision needed. With `MS_LEAF2` the first block,
+/// and so every state after it, differs.
+#[test]
+fn a_shifted_dilithium2_key_shares_no_sponge_state_with_an_ml_dsa_44_key() {
+    let q: Vec<u32> = (0..328u32).map(|i| i.wrapping_mul(0x9e37_79b9) ^ 0x5a5a).collect();
+    let mut d2 = vec![2u32];
+    d2.extend_from_slice(&q[..327]);
+    let untagged: Vec<u32> = [MS_LEAF].iter().chain(&d2).copied().collect();
+    let tagged_old: Vec<u32> = [MS_LEAF, 2].iter().chain(&q).copied().collect();
+    let tagged_new: Vec<u32> = [MS_LEAF2, 2].iter().chain(&q).copied().collect();
+    assert_eq!((untagged.len(), tagged_old.len()), (329, 330));
+    // The flaw being fixed: under MS_LEAF the 82 full blocks coincide.
+    assert_eq!(state_after_full_blocks(&untagged), state_after_full_blocks(&tagged_old));
+    // The fix: under MS_LEAF2 they do not, and the leaves differ.
+    assert_ne!(state_after_full_blocks(&untagged), state_after_full_blocks(&tagged_new));
+    let bytes = |w: &[u32]| w.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    assert_eq!(v2::leaf(D2, &bytes(&d2)), hash(MS_LEAF, &d2));
+    assert_eq!(v2::leaf(M44, &bytes(&q)), hash(MS_LEAF2, &tagged_new[1..]));
+    assert_ne!(v2::leaf(D2, &bytes(&d2)), v2::leaf(M44, &bytes(&q)));
 }
 
 #[test]

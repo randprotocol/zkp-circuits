@@ -13,7 +13,8 @@
 //!
 //! Schemes (the chain's scheme ids): `1` round-3 Dilithium2 — leaf `H(MS_LEAF, pk)`, exactly
 //! `msauth`'s, signature over `"rand-msauth-1" ‖ binding`; `2` ML-DSA-44 and `3` ML-DSA-65 —
-//! leaf `H(MS_LEAF, scheme ‖ pk)`, FIPS 204 signature over the same message with context
+//! leaf `H(MS_LEAF2, scheme ‖ pk)` (its own domain word, so no tagged preimage shares a first
+//! block with an untagged one: the sponge does not pad), FIPS 204 signature over the same message with context
 //! `randprotocol`. Any other scheme word panics. A Dilithium2-only account has the same root, policy,
 //! `nk` and commit under `msauth2` as under `msauth`.
 //!
@@ -25,7 +26,7 @@
 
 use dilithium_core::mldsa::{verify_words_p, CONTEXT};
 use dilithium_core::ring::Arena;
-use dilithium_core::{verify_words_with, MlDsa44, MlDsa65};
+use dilithium_core::{verify_words_with, Dilithium2, MlDsa44, MlDsa65, Params};
 use guest_sdk::{halt, poseidon2, read_input, read_input_words, read_public, write_output, SyscallKeccak, SyscallRing};
 
 /// The ring arena (21 KiB), in `.bss`, shared by the (sequential) signature checks.
@@ -42,10 +43,23 @@ const SLOT: usize = 3 + PK_FIELD + SIG_FIELD + 8 * DEPTH;
 const N_MAX: u32 = 16;
 const AUTH: u32 = 65;
 const MS_LEAF: u32 = 66;
+/// The tagged (FIPS 204) leaf's domain: `H(MS_LEAF2, scheme ‖ pk)`.
+const MS_LEAF2: u32 = 70;
 const MS_NODE: u32 = 67;
 const MS_POLICY: u32 = 68;
 const NK_MS: u32 = 69;
 const BUF: usize = 2 + PK_FIELD;
+/// Dilithium2 and ML-DSA-44 share their word sizes; ML-DSA-65's fill the fields.
+const D2_PK: usize = <Dilithium2 as Params>::PK_WORDS;
+const D2_SIG: usize = <Dilithium2 as Params>::SIG_WORDS;
+const _: () = assert!(
+    D2_PK == 328
+        && D2_SIG == 605
+        && <MlDsa44 as Params>::PK_WORDS == D2_PK
+        && <MlDsa44 as Params>::SIG_WORDS == D2_SIG
+        && <MlDsa65 as Params>::PK_WORDS == PK_FIELD
+        && <MlDsa65 as Params>::SIG_WORDS == SIG_FIELD
+);
 
 /// `H(domain, msg)`: the `POSEIDON2` sponge over `[domain, msg…]`, as `notes::hash` does. Each
 /// (domain, scheme) pair is used at one fixed length.
@@ -60,9 +74,9 @@ fn h(domain: u32, msg: &[u32], buf: &mut [u32; BUF]) -> [u32; 8] {
     o
 }
 
-/// `H(MS_LEAF, scheme ‖ pk)` for a tagged scheme.
+/// `H(MS_LEAF2, scheme ‖ pk)` for a tagged scheme.
 fn tagged_leaf(scheme: u32, pk: &[u32], buf: &mut [u32; BUF]) -> [u32; 8] {
-    buf[0] = MS_LEAF;
+    buf[0] = MS_LEAF2;
     buf[1] = scheme;
     buf[2..2 + pk.len()].copy_from_slice(pk);
     // SAFETY: as in `h`: `2 + pk.len() <= BUF` words read, 8 written, all inside `buf`.
@@ -117,7 +131,7 @@ pub extern "C" fn main() -> ! {
             )
         };
         let (pk_words, sig_words) = match scheme {
-            1 | 2 => (328, 605),
+            1 | 2 => (D2_PK, D2_SIG),
             3 => (PK_FIELD, SIG_FIELD),
             _ => panic!(),
         };
@@ -149,11 +163,11 @@ pub extern "C" fn main() -> ! {
         }
         read_input_words(base + (3 + PK_FIELD) as u32, &mut sigw[..sig_words]);
         let ok = match scheme {
-            1 => match (pkw.first_chunk::<328>(), sigw.first_chunk::<605>()) {
+            1 => match (pkw.first_chunk::<D2_PK>(), sigw.first_chunk::<D2_SIG>()) {
                 (Some(p), Some(g)) => verify_words_with(&mut SyscallKeccak, &mut SyscallRing, ar, p, &msg, g),
                 _ => false,
             },
-            2 => verify_words_p::<MlDsa44, _, _>(&mut SyscallKeccak, &mut SyscallRing, ar, &pkw[..328], CONTEXT, &msg, &sigw[..605]),
+            2 => verify_words_p::<MlDsa44, _, _>(&mut SyscallKeccak, &mut SyscallRing, ar, &pkw[..D2_PK], CONTEXT, &msg, &sigw[..D2_SIG]),
             _ => verify_words_p::<MlDsa65, _, _>(&mut SyscallKeccak, &mut SyscallRing, ar, &pkw[..], CONTEXT, &msg, &sigw[..]),
         };
         if !ok {

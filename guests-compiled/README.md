@@ -54,7 +54,7 @@ The images pinned in `bin/` (`*.bin.sha256`): `fib`, `keccak256`, `evm`, `evm-v1
 
 `mldsa65-verify.bin` is 2 462 words, hc `cb582746…de2f75c8`; `msauth2.bin` is 7 241 words (over the
 4096-word deploy cap, like the interpreters; it is a node-admitted image, not a deployed one),
-hc `2aaabea2…181b505c`. `research/docs/04-guests.md` ("FIPS 204 signers") has the layouts and
+hc `bb38ce52…e5bba6e9`. `research/docs/04-guests.md` ("FIPS 204 signers") has the layouts and
 the measurements.
 
 `evm.bin`, `sbpf.bin`, `dilithium-verify.bin`, `msauth.bin`, `mldsa65-verify.bin` and `msauth2.bin` are image containers (`docs/01-isa.md`'s "The image container"):

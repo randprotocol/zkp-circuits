@@ -342,7 +342,9 @@ output slot 0 is 1 iff valid.
 `[active, index, scheme, pk(488), sig(828), path(32)]` (1 351 words a slot, 4 070 in all, so the
 input table stays 2^12). Scheme `1` is round-3 Dilithium2 with `msauth`'s untagged leaf
 `H(MS_LEAF, pk)` and `verify_words_with`; `2` (ML-DSA-44) and `3` (ML-DSA-65) have the leaf
-`H(MS_LEAF, scheme ‖ pk)` (330 and 490 words) and sign the same `"rand-msauth-1" ‖ binding`
+`H(MS_LEAF2, scheme ‖ pk)` (330 and 490 words; `MS_LEAF2 = 70`, its own domain word because the
+sponge does not pad: under `MS_LEAF` a tagged preimage would be an untagged one shifted by a
+word, and a Dilithium2 and an ML-DSA-44 key could share a leaf) and sign the same `"rand-msauth-1" ‖ binding`
 under context `randprotocol`; any other word is refused. Policy, `nk` and the commit are
 `msauth`'s, so a Dilithium2-only account has the same root and commit under both guests
 (`tests/msauth2.rs`), and one account can mix the three schemes.

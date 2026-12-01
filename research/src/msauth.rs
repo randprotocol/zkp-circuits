@@ -7,6 +7,8 @@ pub const MS_LEAF: u32 = 66;
 pub const MS_NODE: u32 = 67;
 pub const MS_POLICY: u32 = 68;
 pub const NK_MS: u32 = 69;
+/// `msauth2`'s tagged (FIPS 204) signer leaf: `H(MS_LEAF2, scheme ‖ pk)` (fullnode #215).
+pub const MS_LEAF2: u32 = 70;
 pub const N_MAX: usize = 16;
 pub const DEPTH: usize = 4;
 pub const M_MAX: usize = 3;
@@ -207,7 +209,7 @@ pub fn check_proof_header(proof: &crate::machine::Proof) -> Result<(), String> {
 /// auth commit and the signing message are `msauth`'s; a Dilithium2 leaf is `msauth`'s untagged
 /// leaf, so a Dilithium2-only account has the same root (and commit) under both guests.
 pub mod v2 {
-    use super::{cat, pack, DEPTH, MS_LEAF, MS_NODE, N_MAX};
+    use super::{cat, pack, DEPTH, MS_LEAF, MS_LEAF2, MS_NODE, N_MAX};
     use crate::notes::{hash, Word8};
 
     pub const M_MAX: usize = 3;
@@ -254,9 +256,13 @@ pub mod v2 {
         pack(&v)
     }
 
-    /// The signer leaf: `H(MS_LEAF, pk)` for Dilithium2 (`msauth`'s), `H(MS_LEAF, scheme ‖ pk)`
-    /// for a FIPS 204 key. Each (scheme, length) pair is fixed, and the three preimages are 329,
-    /// 330 and 490 words long.
+    /// The signer leaf: `H(MS_LEAF, pk)` for Dilithium2 (`msauth`'s), `H(MS_LEAF2, scheme ‖ pk)`
+    /// for a FIPS 204 key. The tagged leaf has its own domain word because the sponge neither pads
+    /// nor binds the length (audit ZKH-3): under one domain, `[MS_LEAF, 2, pk'…]` (330 words) is
+    /// `[MS_LEAF, pk…]` (329 words) shifted by one word, so a Dilithium2 key `[2, pk'[..327]]` and
+    /// an ML-DSA-44 key `pk'` whose last word equals the state's lane 1 would share a leaf.
+    /// With `MS_LEAF2`, the first absorbed block differs between untagged and tagged leaves, and
+    /// the scheme word separates the two tagged schemes.
     pub fn leaf(scheme: Scheme, pk: &[u8]) -> Word8 {
         assert_eq!(pk.len(), scheme.pk_bytes(), "{scheme:?} public key length");
         match scheme {
@@ -264,7 +270,7 @@ pub mod v2 {
             _ => {
                 let mut m = vec![scheme.id()];
                 m.extend(pack(pk));
-                hash(MS_LEAF, &m)
+                hash(MS_LEAF2, &m)
             }
         }
     }
