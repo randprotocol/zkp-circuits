@@ -201,3 +201,131 @@ pub fn check_proof_header(proof: &crate::machine::Proof) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Host model of `msauth2` (fullnode #215): `msauth`'s relation with a scheme id per signer, so
+/// one account can mix round-3 Dilithium2, ML-DSA-44 and ML-DSA-65 signers. Policy, `nk`, the
+/// auth commit and the signing message are `msauth`'s; a Dilithium2 leaf is `msauth`'s untagged
+/// leaf, so a Dilithium2-only account has the same root (and commit) under both guests.
+pub mod v2 {
+    use super::{cat, pack, DEPTH, MS_LEAF, MS_NODE, N_MAX};
+    use crate::notes::{hash, Word8};
+
+    pub const M_MAX: usize = 3;
+    /// The pk / sig fields of a slot, sized for ML-DSA-65 (1 952 and 3 309 bytes, zero-padded).
+    pub const PK_FIELD: usize = 488;
+    pub const SIG_FIELD: usize = 828;
+    pub const SLOT_WORDS: usize = 3 + PK_FIELD + SIG_FIELD + 8 * DEPTH;
+    pub const MSAUTH2_WORDS: usize = 17 + M_MAX * SLOT_WORDS;
+    const _: () = assert!(SLOT_WORDS == 1351 && MSAUTH2_WORDS == 4070);
+
+    /// A signer's scheme, by the chain's scheme id (`0x01` legacy Dilithium2, never written as a
+    /// tag; `0x02` ML-DSA-44; `0x03` ML-DSA-65). FIPS 204 signers sign under the context
+    /// [`CONTEXT`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Scheme {
+        Dilithium2 = 0x01,
+        MlDsa44 = 0x02,
+        MlDsa65 = 0x03,
+    }
+    pub use dilithium_core::mldsa::CONTEXT;
+
+    impl Scheme {
+        pub fn id(self) -> u32 {
+            self as u32
+        }
+        pub fn pk_bytes(self) -> usize {
+            match self {
+                Scheme::Dilithium2 | Scheme::MlDsa44 => 1312,
+                Scheme::MlDsa65 => 1952,
+            }
+        }
+        pub fn sig_bytes(self) -> usize {
+            match self {
+                Scheme::Dilithium2 | Scheme::MlDsa44 => 2420,
+                Scheme::MlDsa65 => 3309,
+            }
+        }
+    }
+
+    /// `pack` of a byte string whose length need not be a multiple of 4 (the tail zero-padded).
+    fn pack_padded(b: &[u8]) -> Vec<u32> {
+        let mut v = b.to_vec();
+        v.resize(b.len().div_ceil(4) * 4, 0);
+        pack(&v)
+    }
+
+    /// The signer leaf: `H(MS_LEAF, pk)` for Dilithium2 (`msauth`'s), `H(MS_LEAF, scheme ‖ pk)`
+    /// for a FIPS 204 key. Each (scheme, length) pair is fixed, and the three preimages are 329,
+    /// 330 and 490 words long.
+    pub fn leaf(scheme: Scheme, pk: &[u8]) -> Word8 {
+        assert_eq!(pk.len(), scheme.pk_bytes(), "{scheme:?} public key length");
+        match scheme {
+            Scheme::Dilithium2 => hash(MS_LEAF, &pack(pk)),
+            _ => {
+                let mut m = vec![scheme.id()];
+                m.extend(pack(pk));
+                hash(MS_LEAF, &m)
+            }
+        }
+    }
+
+    /// Root and per-signer sibling paths over mixed-scheme signers (`super::signer_tree`'s tree).
+    pub fn signer_tree(signers: &[(Scheme, Vec<u8>)]) -> (Word8, Vec<[Word8; DEPTH]>) {
+        assert!(!signers.is_empty() && signers.len() <= N_MAX);
+        let mut level: Vec<Word8> = signers.iter().map(|(s, pk)| leaf(*s, pk)).collect();
+        level.resize(N_MAX, [0; 8]);
+        let mut paths = vec![[[0u32; 8]; DEPTH]; signers.len()];
+        for lvl in 0..DEPTH {
+            for (i, p) in paths.iter_mut().enumerate() {
+                p[lvl] = level[(i >> lvl) ^ 1];
+            }
+            level = level.chunks(2).map(|c| hash(MS_NODE, &cat(&c[0], &c[1]))).collect();
+        }
+        (level[0], paths)
+    }
+
+    #[derive(Clone)]
+    pub struct Slot {
+        pub index: u32,
+        pub scheme: Scheme,
+        pub pk: Vec<u8>,
+        pub sig: Vec<u8>,
+        pub path: [Word8; DEPTH],
+    }
+
+    /// Fixed-length private witness: `[msk(8), salt(8), threshold, M_MAX slots]`. Slot:
+    /// `[active=1, index, scheme, pk(488), sig(828), path(32)]`, each key / signature zero-padded
+    /// to its field; inactive slots are zero.
+    pub fn msauth2_inputs(msk: &Word8, salt: &Word8, threshold: u32, active: &[Slot]) -> Vec<u32> {
+        assert!(active.len() <= M_MAX);
+        let mut v = Vec::with_capacity(MSAUTH2_WORDS);
+        v.extend_from_slice(msk);
+        v.extend_from_slice(salt);
+        v.push(threshold);
+        for s in active {
+            assert!(s.index < N_MAX as u32);
+            assert_eq!((s.pk.len(), s.sig.len()), (s.scheme.pk_bytes(), s.scheme.sig_bytes()), "{:?} sizes", s.scheme);
+            v.push(1);
+            v.push(s.index);
+            v.push(s.scheme.id());
+            let mut pk = pack_padded(&s.pk);
+            pk.resize(PK_FIELD, 0);
+            v.extend(pk);
+            let mut sig = pack_padded(&s.sig);
+            sig.resize(SIG_FIELD, 0);
+            v.extend(sig);
+            for n in &s.path {
+                v.extend_from_slice(n);
+            }
+        }
+        v.resize(MSAUTH2_WORDS, 0);
+        v
+    }
+
+    /// The tier an `msauth2` proof needs at `M_MAX` ML-DSA-65 signers, measured by
+    /// `tests/msauth2.rs::m_max_ml_dsa_65_needs_tier_20_and_two_fit_tier_18` (cycles and Poseidon2
+    /// permutations both counted): three ML-DSA-65 slots are about 368 k cycles, over tier 18's
+    /// 2^18, and tiers are even. (Two fit tier 18, as do three Dilithium2 or ML-DSA-44 slots.) Not
+    /// yet a pinned proof shape: no prover entry or height pins exist for `msauth2`.
+    pub const MSAUTH2_TIER: crate::machine::Tier = crate::machine::Tier(20);
+}

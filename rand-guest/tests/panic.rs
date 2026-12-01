@@ -162,14 +162,15 @@ fn a_panicking_guest_is_rejected_by_build_and_check_with_the_symbol_named() {
     assert!(c.status.success(), "{}", text(&c));
 }
 
-/// Which of the published guests link the panic machinery today. `fib` does not; the other five
-/// do (bounds checks and the like in the interpreters, the sponge loops and the Dilithium code).
+/// Which of the published guests link the panic machinery today. `fib` does not; the others do
+/// (bounds checks and the like in the interpreters, the sponge loops and the Dilithium / ML-DSA
+/// code; `msauth` and `msauth2` refuse by panicking).
 /// Their images are published and are not rebuilt here, so this is a record, not a fix: a consumer
 /// of their proofs must treat `out[7] == 0xdeadbeef` as a rejection (the fullnode's PST-1 rule).
 /// When one of them is ported to `refuse()`, move it to the clean list.
 #[test]
 fn the_published_guests_that_link_the_panic_machinery_are_these() {
-    for (name, links_panic) in [("fib", false), ("keccak256", true), ("evm", true), ("sbpf", true), ("dilithium-verify", true), ("msauth", true)] {
+    for (name, links_panic) in [("fib", false), ("keccak256", true), ("evm", true), ("sbpf", true), ("dilithium-verify", true), ("msauth", true), ("mldsa65-verify", true), ("msauth2", true)] {
         let tmp = tempfile::tempdir().unwrap();
         let o = Command::new(bin())
             .arg("build")

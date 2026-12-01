@@ -99,6 +99,16 @@ pub mod compiled {
         Program::from_flat_image(BIN).expect("dilithium-verify.bin is a committed, known-good build")
     }
 
+    /// `guests-compiled/mldsa65-verify`: FIPS 204 ML-DSA-65 verification (pure mode, context
+    /// `randprotocol`; `dilithium_core::mldsa::verify_words_p::<MlDsa65>`) on the `KECCAK` and
+    /// `MODQ` syscalls. Input words `0..488` pk, `488..1316` sig (3 309 bytes, zero-padded),
+    /// `1316` message byte length (`<= 64`), `1317..` message; output slot 0 is 1 iff valid. An
+    /// image container. The measurement guest of fullnode #215, `dilithium_verify`'s twin.
+    pub fn mldsa65_verify() -> Program {
+        const BIN: &[u8] = include_bytes!("../../guests-compiled/bin/mldsa65-verify.bin");
+        Program::from_flat_image(BIN).expect("mldsa65-verify.bin is a committed, known-good build")
+    }
+
     /// `guests-compiled/msauth`: the private multisig's M-of-N spend-authority relation
     /// (`crate::msauth`'s layout). Private input `msauth_inputs`; public input `0..8` the
     /// transaction binding. On a valid witness output `0..8` is `auth_commit(nk(msk, policy), salt)`;
@@ -106,6 +116,16 @@ pub mod compiled {
     pub fn msauth() -> Program {
         const BIN: &[u8] = include_bytes!("../../guests-compiled/bin/msauth.bin");
         Program::from_flat_image(BIN).expect("msauth.bin is a committed, known-good build")
+    }
+
+    /// `guests-compiled/msauth2`: [`msauth`]'s relation with a scheme id per signer slot
+    /// (fullnode #215): round-3 Dilithium2 (untagged leaf, `msauth`'s), ML-DSA-44 and ML-DSA-65
+    /// (`H(MS_LEAF, scheme ‖ pk)`, context `randprotocol`). Private input
+    /// `crate::msauth::v2::msauth2_inputs`; public input and outputs as [`msauth`]. An image
+    /// container.
+    pub fn msauth2() -> Program {
+        const BIN: &[u8] = include_bytes!("../../guests-compiled/bin/msauth2.bin");
+        Program::from_flat_image(BIN).expect("msauth2.bin is a committed, known-good build")
     }
 
     /// M4.4's exit guest: an **sBPF interpreter**, compiled from `guests-compiled/sbpf` (see that

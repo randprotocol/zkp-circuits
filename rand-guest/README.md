@@ -188,8 +188,8 @@ that survived is one some path can reach. `check <elf>` applies the same rule. L
   judged at all, so `check <image>` says nothing about panics.
 - It is Rust's machinery only. A C guest has no panic; a C guest that calls `rand_halt()` after
   a failed check has the same bug and nothing here sees it.
-- `--allow-panic` waives it. Five of the six published guests need the waiver today (`keccak256`,
-  `evm`, `sbpf`, `dilithium-verify`, `msauth`; `fib` is clean — `tests/panic.rs` pins the list),
+- `--allow-panic` waives it. All the published guests but `fib` need the waiver today (`keccak256`,
+  `evm`, `sbpf`, `dilithium-verify`, `msauth`, `mldsa65-verify`, `msauth2`; `fib` is clean — `tests/panic.rs` pins the list),
   as do the `evm2rv` and `sbpf2rv` shims. Their images are published, and the handler itself still
   halts: changing either moves `hc`, so both wait for the next image rebuild. Until then a
   consumer of their proofs must treat `out[7] == 0xdeadbeef` as a rejection.
@@ -319,10 +319,10 @@ the bundled one.
 
 ## Byte/program identity for the committed guests
 
-`fib`, `keccak256`, `evm`, `sbpf`, `dilithium-verify` and `msauth` are the six guests pinned in
-`guests-compiled/bin/` (each `<name>.bin` with a `<name>.bin.sha256`), and
-`rand-guest/tests/build.rs` gates all six on every run. `evm`, `sbpf`, `dilithium-verify` and
-`msauth` are image containers: rebuilding must reproduce the committed bytes exactly,
+`fib`, `keccak256`, `evm`, `evm-v1`, `sbpf`, `dilithium-verify`, `msauth`, `mldsa65-verify` and
+`msauth2` are the guests pinned in `guests-compiled/bin/` (each `<name>.bin` with a
+`<name>.bin.sha256`), and `rand-guest/tests/build.rs` gates all of them on every run. All but
+`fib` and `keccak256` are image containers: rebuilding must reproduce the committed bytes exactly,
 checked by comparing SHA-256 hashes. `fib` and `keccak256` are the legacy flat-binary pins: since
 `build` always writes the container form, the byte gate does not apply to them; instead the test
 compares the *program* the freshly built image loads to against the program the committed flat

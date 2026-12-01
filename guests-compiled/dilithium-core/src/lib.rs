@@ -1,9 +1,11 @@
-//! `dilithium-core`: a no_std Dilithium2 verifier that runs on the host and, compiled to
+//! `dilithium-core`: a no_std Dilithium2 / FIPS 204 ML-DSA-44 / ML-DSA-65 verifier (the last two
+//! in [`mldsa`], generic over [`params::Params`]) that runs on the host and, compiled to
 //! riscv32im, inside the rVM. The Keccak-f[1600] permutation is a trait so the guest can route it
 //! to the `KECCAK` syscall while the host uses its own implementation.
 #![no_std]
 
 pub mod fips202;
+pub mod mldsa;
 pub mod ntt;
 pub mod packing;
 pub mod params;
@@ -14,6 +16,8 @@ pub mod rounding;
 pub mod verify;
 
 pub use fips202::{shake256, Shake};
+pub use mldsa::{verify_p, verify_words_p};
+pub use params::{Dilithium2, MlDsa44, MlDsa65, Params};
 pub use verify::{verify, verify_reference, verify_with, verify_words_with};
 
 // The word paths view the byte-oriented wire format as little-endian words.
