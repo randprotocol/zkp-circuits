@@ -41,12 +41,23 @@ image; `rand-guest/tests/build.rs` rebuilds all six and compares. A guest with a
 links with its own `.ld` (`evm.ld`, `sbpf.ld`: `guest.ld` with `ORIGIN` raised for the
 prologue), which `rand-guest` finds by itself.
 
-## The two shapes the six pins have
+## The two shapes the pins have
 
-Six images are pinned in `bin/` (`*.bin.sha256`): `fib`, `keccak256`, `evm`, `sbpf`,
-`dilithium-verify` and `msauth`.
+The images pinned in `bin/` (`*.bin.sha256`): `fib`, `keccak256`, `evm`, `evm-v1`, `sbpf`,
+`dilithium-verify`, `msauth`, and (fullnode #215) `mldsa65-verify` and `msauth2`.
 
-`evm.bin`, `sbpf.bin`, `dilithium-verify.bin` and `msauth.bin` are image containers (`docs/01-isa.md`'s "The image container"):
+**`mldsa65-verify` and `msauth2` (FIPS 204, fullnode #215).** New images; `dilithium-verify` and
+`msauth` did not move (both rebuild to their committed bytes). Built as the others:
+
+    cd rand-guest && cargo +1.98.1 run -- build ../guests-compiled/mldsa65-verify --out ../guests-compiled/bin/mldsa65-verify.bin --max-words 65535 --allow-panic
+    cd rand-guest && cargo +1.98.1 run -- build ../guests-compiled/msauth2 --out ../guests-compiled/bin/msauth2.bin --max-words 65535 --allow-panic
+
+`mldsa65-verify.bin` is 2 462 words, hc `cb582746…de2f75c8`; `msauth2.bin` is 7 241 words (over the
+4096-word deploy cap, like the interpreters; it is a node-admitted image, not a deployed one),
+hc `bb38ce52…e5bba6e9`. `research/docs/04-guests.md` ("FIPS 204 signers") has the layouts and
+the measurements.
+
+`evm.bin`, `sbpf.bin`, `dilithium-verify.bin`, `msauth.bin`, `mldsa65-verify.bin` and `msauth2.bin` are image containers (`docs/01-isa.md`'s "The image container"):
 `rand-guest build` packs every guest into this form, header and all, and `rand-guest/tests/build.rs`
 gates them byte for byte against the committed `.bin`.
 

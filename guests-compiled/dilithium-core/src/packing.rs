@@ -105,6 +105,7 @@ macro_rules! unroll16 {
         $m!(12); $m!(13); $m!(14); $m!(15);
     };
 }
+pub(crate) use unroll16;
 
 /// Compiler barrier (an empty `asm!`, which may touch memory as far as the optimiser knows).
 /// Between four-coefficient groups it stops the scheduler from hoisting all of a group's loads
@@ -119,7 +120,7 @@ pub(crate) fn barrier() {
 /// Field `N` (of `BITS` bits) of the little-endian bit stream `w`, shifted left by `UP`. All of
 /// `BITS`, `UP`, `n` are constants at the call sites, so this is a handful of ALU instructions.
 #[inline(always)]
-fn field<const BITS: usize, const UP: usize, const W: usize, const N: usize>(w: &[u32; W]) -> u32 {
+pub(crate) fn field<const BITS: usize, const UP: usize, const W: usize, const N: usize>(w: &[u32; W]) -> u32 {
     let (wi, sh) = ((BITS * N) / 32, (BITS * N) % 32);
     let mask = ((1u32 << BITS) - 1) << UP;
     // Bring bit `sh` of `w[wi]` to bit `UP`, and (if the field straddles) the next word's bits

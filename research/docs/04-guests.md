@@ -314,6 +314,61 @@ floors the heights and the gas word differ per `M`, e.g. gas 387 167 / 413 887 /
 
 Production prove at `M = 3` (peak RSS, proof bytes, wall time): **pending.** Three attempts on the 48 GB laptop were SIGKILLed at about 1300 s wall (true peak RSS 24 to 31 GB; 8 GB resident at death; no kernel memory kill logged; a detached CPU burner survived 1400 s). These were not memory kills (no kernel kill logged); re-run on a host with at least 64 GB or once the cause is found.
 
+### FIPS 204 signers: `mldsa65-verify` and `msauth2` (fullnode #215)
+
+`dilithium-core` is generic over the parameter set (`params::Params`: `Dilithium2`, `MlDsa44`,
+`MlDsa65`) in its `mldsa` module: `verify_words_p::<P, ..>` is FIPS 204 verification in pure mode
+(64-byte `tr`, `M' = 0 ‖ |ctx| ‖ ctx ‖ M`, `c~` of 32 / 48 bytes, all of it seeding
+`SampleInBall`) for the two ML-DSA sets, and round-3 verification for `Dilithium2`. It accepts
+exactly what `crystals-dilithium` 2.0.0's `ml_dsa_44` / `ml_dsa_65` `PublicKey::verify(m, sig,
+Some(ctx))` accept (`research/tests/mldsa.rs`: KATs from the crate under context `randprotocol`,
+every hint byte, the `z` bound, tampering, garbage, the context, cross-key and cross-scheme
+cases). The **Dilithium2 guests do not use it**: `dilithium-verify` and `msauth` still call the
+hand-tuned `verify_words_with`, and their images are byte for byte what they were
+(`rand-guest/tests/build.rs`); `verify_words_p::<Dilithium2>` agrees with `verify_words_with` on
+honest and tampered inputs (`generic_dilithium2_is_the_existing_verifier`).
+
+ML-DSA-65's ring work fits the same 21-poly arena and the same two chip ops: `z0..z3` go through
+`DOT4`, the fifth column through `MSUB4` against `-z4` (four rows a call), and `c t1` through two
+`MSUB4`s after `A z` is done, so 28 `MODQ` calls (12 NTT, 6 DOT4, 4 MSUB4, 6 INTT) against
+Dilithium2's 18 (`mldsa.rs`'s module docs give the slot plan).
+
+`guests-compiled/mldsa65-verify` is `dilithium-verify`'s twin: words `0..488` the 1 952-byte
+public key, `488..1316` the 3 309-byte signature (zero-padded to 828 words; nonzero padding is
+refused), `1316` the message byte length (`<= 64`), `1317..` the message; context `randprotocol`;
+output slot 0 is 1 iff valid.
+
+`guests-compiled/msauth2` is `msauth`'s relation with a scheme word per slot:
+`[active, index, scheme, pk(488), sig(828), path(32)]` (1 351 words a slot, 4 070 in all, so the
+input table stays 2^12). Scheme `1` is round-3 Dilithium2 with `msauth`'s untagged leaf
+`H(MS_LEAF, pk)` and `verify_words_with`; `2` (ML-DSA-44) and `3` (ML-DSA-65) have the leaf
+`H(MS_LEAF2, scheme ‖ pk)` (330 and 490 words; `MS_LEAF2 = 70`, its own domain word because the
+sponge does not pad: under `MS_LEAF` a tagged preimage would be an untagged one shifted by a
+word, and a Dilithium2 and an ML-DSA-44 key could share a leaf) and sign the same `"rand-msauth-1" ‖ binding`
+under context `randprotocol`; any other word is refused. Policy, `nk` and the commit are
+`msauth`'s, so a Dilithium2-only account has the same root and commit under both guests
+(`tests/msauth2.rs`), and one account can mix the three schemes.
+
+Measured (host `execute`, 45-byte message; `cargo test --release --test mldsa --test msauth2 --
+--nocapture`). The slot column is the increase from `M` to `M + 1` active slots of one scheme
+(leaf, path and verify), second and third slot:
+
+| | program words | cycles per verify (bare guest) | cycles per `msauth2` slot | `KECCAK` perms | `MODQ` calls |
+|---|---:|---:|---:|---:|---:|
+| Dilithium2 | 2 743 (`dilithium-verify`) | 80 572 | 82 273 – 82 516 | 99 | 18 |
+| ML-DSA-44 | — (no bare guest) | — | 82 365 – 82 963 | 99 | 18 |
+| ML-DSA-65 | 2 462 (`mldsa65-verify`) | 117 103 – 117 534 | 121 087 – 121 279 | 174 | 28 |
+
+`msauth2` itself is 7 241 program words (both verifier instantiations plus the tuned Dilithium2
+path), so its program table is 2^13. At `M_MAX = 3`, three Dilithium2 or three ML-DSA-44 slots
+fit tier 18 as `msauth` does (about 252 k cycles), two ML-DSA-65 slots fit tier 18 (about 247 k),
+but **three ML-DSA-65 slots are about 368 k cycles and need tier 20** (tiers are even):
+`msauth::v2::MSAUTH2_TIER`. The traces at tier 20 declare program 13, input 12, keccak 15,
+modq 17, memory 22, poseidon2 18 (unpinned; `m_max_ml_dsa_65_needs_tier_20_and_two_fit_tier_18`,
+which builds them in about 6 GB and proves nothing). No `msauth2` proof has been made: the pinned
+shape, prover entry and proving footprint at tier 20 are open (`msauth` at tier 18 needs about
+76 GB; tier 20 is four times the rows), as is the alternative of `M_MAX = 2` at tier 18.
+
 ### The `evm` guest — M4.3's exit test
 
 `guests-compiled/evm` is the Solidity path made executable: **an ERC-20

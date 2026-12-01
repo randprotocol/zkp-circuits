@@ -1,4 +1,4 @@
-//! `rand-guest build` over the six committed guests gives their committed images, and `check`
+//! `rand-guest build` over the committed guests gives their committed images, and `check`
 //! and `info` agree with `build` on what one of them is.
 //!
 //! The build needs the pinned toolchain with the guest target and llvm-tools installed
@@ -33,14 +33,14 @@ fn sha256_hex(bytes: &[u8]) -> String {
 #[test]
 fn build_reproduces_every_committed_image_and_reports_hc() {
     let tmp = tempfile::tempdir().unwrap();
-    // Two gates, for the two shapes the four pins have, exactly as `tests/pack.rs` gates the
-    // packer: `evm` and `sbpf` are image containers and are gated byte for byte; `fib` and
+    // Two gates, for the two shapes the pins have, exactly as `tests/pack.rs` gates the
+    // packer: the image containers (all but `fib` and `keccak256`) are gated byte for byte; `fib` and
     // `keccak256` are pinned as headerless flat binaries (`objcopy -O binary`, loaded by
     // `Program::from_flat_binary(0x1000, …)`), so the image `build` writes for them is gated at
     // the program level instead — same `base_pc`, same `words`, same `digest()`.
-    for name in ["fib", "keccak256", "evm", "evm-v1", "sbpf", "dilithium-verify", "msauth"] {
+    for name in ["fib", "keccak256", "evm", "evm-v1", "sbpf", "dilithium-verify", "msauth", "mldsa65-verify", "msauth2"] {
         let out = tmp.path().join(format!("{name}.bin"));
-        // 65535, not the default 4096: the two interpreters are far over the deploy cap and
+        // 65535, not the default 4096: the interpreters and msauth2 are over the deploy cap and
         // `build` exits non-zero on a rejected image. The cap itself is what `info` below checks.
         let o = Command::new(bin())
             .arg("build")
@@ -48,7 +48,7 @@ fn build_reproduces_every_committed_image_and_reports_hc() {
             .arg("--out")
             .arg(&out)
             .args(["--max-words", "65535"])
-            // Five of the six link the panic machinery (`tests/panic.rs` pins which), and their
+            // All but `fib` link the panic machinery (`tests/panic.rs` pins which), and their
             // images are published: the `Panic` rule is waived here, not fixed (ZKVM-106).
             .arg("--allow-panic")
             .output()
